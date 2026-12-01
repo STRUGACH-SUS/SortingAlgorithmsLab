@@ -32,6 +32,16 @@ public sealed record ExternalSortStep : DemoStep
 
     public IReadOnlyList<ExternalRunInfo>? Runs { get; init; }
 
+    public IReadOnlyList<ExternalRunInfo>? NextRuns { get; init; }
+
+    public IReadOnlyList<int>? ActiveRunNumbers { get; init; }
+
+    public int? TargetRunNumber { get; init; }
+
+    public IReadOnlyList<int>? CandidateRecordIds { get; init; }
+
+    public IReadOnlyList<string>? CandidateKeys { get; init; }
+
     public int? PassNumber { get; init; }
 
     public int? LeftRunNumber { get; init; }
@@ -82,7 +92,17 @@ public sealed record ExternalSortStep : DemoStep
         {
             if (Kind is ExternalStepKind.Compare or ExternalStepKind.Select)
             {
+                if (CandidateKeys is { Count: > 0 })
+                {
+                    return string.Join(" | ", CandidateKeys);
+                }
+
                 return $"Слева: {LeftKey ?? "—"}, справа: {RightKey ?? "—"}";
+            }
+
+            if (ActiveRunNumbers is { Count: > 0 })
+            {
+                return $"Сливаются серии: {string.Join(" + ", ActiveRunNumbers.Select(number => $"#{number}"))}";
             }
 
             if (WrittenRecordId is not null)
@@ -92,7 +112,7 @@ public sealed record ExternalSortStep : DemoStep
 
             if (Runs is not null)
             {
-                return $"Серий: {Runs.Count}; проход: {PassNumber ?? 0}";
+                return $"Серий на входе: {Runs.Count}; на выходе: {NextRuns?.Count ?? 0}; проход: {PassNumber ?? 0}";
             }
 
             return FileName is null ? string.Empty : $"Файл: {FileName}";

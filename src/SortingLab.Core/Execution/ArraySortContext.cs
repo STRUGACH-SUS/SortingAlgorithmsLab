@@ -20,6 +20,12 @@ public sealed class ArraySortContext
 
     public int[] Values { get; }
 
+    /// <summary>
+    /// Признак того, что шаги действительно нужны. Замеры передают пустой
+    /// приёмник, чтобы не строить тяжёлые снимки дерева и уровней слияния.
+    /// </summary>
+    public bool IsTracing => _sink is not NullStepSink<ArraySortStep>;
+
     public int StepNumber { get; private set; }
 
     public OperationStatistics Statistics => _statistics.Snapshot();
@@ -318,6 +324,11 @@ public sealed class ArraySortContext
 
     private async ValueTask EmitAsync(ArraySortStep step, CancellationToken cancellationToken)
     {
+        if (!IsTracing)
+        {
+            return;
+        }
+
         var numbered = step with
         {
             Number = ++StepNumber,

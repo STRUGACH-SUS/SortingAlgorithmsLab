@@ -45,7 +45,7 @@
                       VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Spacing="1">
                   <TextBlock Text="Внутренняя сортировка" FontSize="13" />
-                  <TextBlock Text="Odd-Even · Tournament" Classes="caption" FontSize="10" />
+                  <TextBlock Text="4 алгоритма · визуализация" Classes="caption" FontSize="10" />
                 </StackPanel>
               </Grid>
             </Button>
@@ -66,7 +66,7 @@
                       VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Spacing="1">
                   <TextBlock Text="Внешняя сортировка" FontSize="13" />
-                  <TextBlock Text="Natural Merge · файлы" Classes="caption" FontSize="10" />
+                  <TextBlock Text="3 метода · файлы" Classes="caption" FontSize="10" />
                 </StackPanel>
               </Grid>
             </Button>

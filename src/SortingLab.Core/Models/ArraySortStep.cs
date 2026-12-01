@@ -16,7 +16,12 @@ public sealed record TournamentSnapshot(
     int ElementCount,
     IReadOnlyList<TournamentNode> Nodes,
     int? WinnerIndex,
-    IReadOnlyList<int> ActivePath);
+    IReadOnlyList<int> ActivePath)
+{
+    /// <summary>Пустой снимок для замеров, когда визуализация не нужна.</summary>
+    public static TournamentSnapshot Empty { get; } =
+        new(0, 0, Array.Empty<TournamentNode>(), null, Array.Empty<int>());
+}
 
 public enum ArrayStepKind
 {

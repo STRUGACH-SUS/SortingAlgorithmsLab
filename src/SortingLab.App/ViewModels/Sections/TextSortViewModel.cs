@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -8,6 +9,7 @@ using SortingLab.App.ViewModels.Common;
 using SortingLab.App.Visualization;
 using SortingLab.Core.Abstractions;
 using SortingLab.Core.Algorithms.Text;
+using SortingLab.Core.Execution;
 using SortingLab.Core.Models;
 using SortingLab.Core.Text;
 
@@ -17,9 +19,15 @@ public sealed partial class TextSortViewModel : ObservableObject
 {
     private readonly FileDialogService _dialogs;
     private readonly List<FrequencyRowViewModel> _allFrequencies = new();
-    private readonly List<BenchmarkPoint> _benchmarkPoints = new();
+    private readonly List<ComplexitySeries> _benchmarkSeries = new();
+    private readonly HashSet<int> _highlightedIndices = new();
     private string[] _words = Array.Empty<string>();
-    private CancellationTokenSource? _sortCancellation;
+    private string[] _currentWords = Array.Empty<string>();
+    private string[]? _bufferWords;
+    private IReadOnlyList<TextBucketInfo> _currentBuckets = Array.Empty<TextBucketInfo>();
+    private int? _pivotIndex;
+    private int? _rangeStart;
+    private WordTileState _highlightState = WordTileState.Active;
     private CancellationTokenSource? _experimentCancellation;
 
     [ObservableProperty]
@@ -62,9 +70,6 @@ public sealed partial class TextSortViewModel : ObservableObject
     private string _searchSummary = "Найдено слов: 0";
 
     [ObservableProperty]
-    private bool _isSorting;
-
-    [ObservableProperty]
     private bool _hasSorted;
 
     [ObservableProperty]
@@ -94,6 +99,24 @@ public sealed partial class TextSortViewModel : ObservableObject
     [ObservableProperty]
     private int _benchmarkRevision;
 
+    [ObservableProperty]
+    private string _visualizationStatus = "Выберите алгоритм и нажмите «Запустить».";
+
+    [ObservableProperty]
+    private string _visualizationRange = string.Empty;
+
+    [ObservableProperty]
+    private string _pivotText = "—";
+
+    [ObservableProperty]
+    private bool _hasBuckets;
+
+    [ObservableProperty]
+    private bool _isRadixVisualization;
+
+    [ObservableProperty]
+    private double _visualizationSpeed = 70;
+
     public TextSortViewModel(FileDialogService dialogs)
     {
         _dialogs = dialogs;
@@ -115,8 +138,24 @@ public sealed partial class TextSortViewModel : ObservableObject
         };
         _selectedLanguage = Languages[0];
 
+        Playback = new PlaybackViewModel();
+        Playback.PropertyChanged += OnPlaybackPropertyChanged;
+        Playback.Configure(
+            CreateTextStream,
+            ApplyTextStep,
+            ResetVisualization,
+            ResetVisualization,
+            ValidateVisualizationStart);
+        Playback.StepDelayMilliseconds = 120;
+
         GenerateText();
     }
+
+    public PlaybackViewModel Playback { get; }
+
+    public ObservableCollection<WordTileViewModel> Tiles { get; } = new();
+
+    public ObservableCollection<BucketItemViewModel> Buckets { get; } = new();
 
     public ObservableCollection<TextAlgorithmChoice> Algorithms { get; }
 
@@ -128,7 +167,7 @@ public sealed partial class TextSortViewModel : ObservableObject
 
     public ObservableCollection<BenchmarkRowViewModel> BenchmarkRows { get; } = new();
 
-    public IReadOnlyList<BenchmarkPoint> BenchmarkPoints => _benchmarkPoints;
+    public IReadOnlyList<ComplexitySeries> BenchmarkSeries => _benchmarkSeries;
 
     public AlgorithmDescriptor? AlgorithmInfo => SelectedAlgorithm?.Descriptor;
 
@@ -138,7 +177,7 @@ public sealed partial class TextSortViewModel : ObservableObject
 
     public bool HasSearch => !string.IsNullOrWhiteSpace(SearchText);
 
-    public bool IsBusy => IsSorting || IsExperimentRunning;
+    public bool IsBusy => IsExperimentRunning || Playback.IsActive;
 
     public bool CanEditText => !IsBusy;
 
@@ -222,88 +261,304 @@ public sealed partial class TextSortViewModel : ObservableObject
         TextContent = string.Empty;
         TextPreview = string.Empty;
         SourceName = "Текст не загружен";
-        ResetResults();
+        ResetVisualization();
         WordSummary = "Слов: 0";
         OnPropertyChanged(nameof(HasText));
         OnPropertyChanged(nameof(TotalWordsText));
-        SortCommand.NotifyCanExecuteChanged();
     }
 
-    [RelayCommand(CanExecute = nameof(CanSort))]
-    private async Task SortAsync()
+    private DemonstrationStream CreateTextStream(CancellationToken cancellationToken)
     {
-        if (SelectedAlgorithm is null || _words.Length == 0)
+        var algorithm = SelectedAlgorithm?.Algorithm ?? new QuickSort();
+        var words = _words.ToArray();
+        var channel = new StepChannel<TextSortStep>();
+        var completion = Task.Run(async () =>
+        {
+            try
+            {
+                var trace = new List<TextSortStep>();
+                algorithm.Sort(words, cancellationToken, trace.Add);
+                foreach (var step in trace)
+                {
+                    await channel.WriteAsync(step, cancellationToken);
+                }
+
+                channel.Complete();
+            }
+            catch (OperationCanceledException)
+            {
+                channel.Complete();
+            }
+            catch (Exception exception)
+            {
+                channel.Complete(exception);
+            }
+        }, cancellationToken);
+
+        return new DemonstrationStream(channel, completion);
+    }
+
+    private string? ValidateVisualizationStart()
+    {
+        if (_words.Length == 0)
+        {
+            return "В тексте нет слов для визуализации.";
+        }
+
+        if (SelectedAlgorithm is null)
+        {
+            return "Выберите алгоритм сортировки.";
+        }
+
+        return null;
+    }
+
+    private void ApplyTextStep(DemoStep baseStep)
+    {
+        if (baseStep is not TextSortStep step)
         {
             return;
         }
 
-        IsSorting = true;
-        ErrorMessage = null;
-        SortMessage = "Сортировка выполняется…";
-        _sortCancellation = new CancellationTokenSource();
+        switch (step.Kind)
+        {
+            case TextStepKind.Initial:
+                _currentWords = step.Snapshot?.ToArray() ?? _words.ToArray();
+                _highlightedIndices.Clear();
+                _highlightState = WordTileState.Active;
+                _pivotIndex = null;
+                _rangeStart = null;
+                IsRadixVisualization = SelectedAlgorithm?.Descriptor.Id == "radix-sort";
+                HasBuckets = false;
+                Buckets.Clear();
+                VisualizationStatus = step.Explanation;
+                RefreshTiles(0);
+                break;
 
-        try
-        {
-            var algorithm = SelectedAlgorithm.Algorithm;
-            var words = _words.ToArray();
-            var token = _sortCancellation.Token;
-            var (sorted, elapsed) = await Task.Run(() =>
-            {
-                var stopwatch = Stopwatch.StartNew();
-                var result = algorithm.Sort(words, token);
-                stopwatch.Stop();
-                return (result, stopwatch.Elapsed);
-            }, token);
+            case TextStepKind.Range:
+                _rangeStart = step.RangeStart;
+                _highlightedIndices.Clear();
+                _pivotIndex = null;
+                VisualizationStatus = step.Explanation;
+                RefreshTiles(step.RangeStart ?? 0);
+                break;
 
-            var report = WordFrequencyAnalyzer.Analyze(sorted);
-            _allFrequencies.Clear();
-            _allFrequencies.AddRange(report.Frequencies.Select(item =>
-                new FrequencyRowViewModel(
-                    item.Word,
-                    item.Count,
-                    report.TotalWords == 0 ? 0 : item.Count * 100.0 / report.TotalWords)));
-            TopWords.Clear();
-            foreach (var item in report.TopWords)
-            {
-                TopWords.Add(new FrequencyRowViewModel(
-                    item.Word,
-                    item.Count,
-                    report.TotalWords == 0 ? 0 : item.Count * 100.0 / report.TotalWords));
-            }
+            case TextStepKind.Pivot:
+                _pivotIndex = step.PivotIndex;
+                _highlightedIndices.Clear();
+                if (step.PivotIndex is { } pivot)
+                {
+                    _highlightedIndices.Add(pivot);
+                }
 
-            ApplySearch();
-            HasSorted = true;
-            SortElapsedText = elapsed.TotalMilliseconds < 1
-                ? $"{elapsed.TotalMilliseconds * 1000:0} мкс"
-                : $"{elapsed.TotalMilliseconds:0.000} мс";
-            SortedPreview = sorted.Length == 0
-                ? string.Empty
-                : string.Join("  ", sorted.Take(160)) + (sorted.Length > 160 ? " …" : string.Empty);
-            SortMessage = $"Отсортировано слов: {sorted.Length:N0} · уникальных: {report.UniqueWords:N0}.";
-            WordSummary = $"Слов: {report.TotalWords:N0} · уникальных: {report.UniqueWords:N0}";
-            OnPropertyChanged(nameof(TotalWordsText));
-            OnPropertyChanged(nameof(UniqueWordsText));
-        }
-        catch (OperationCanceledException)
-        {
-            SortMessage = "Сортировка отменена.";
-        }
-        catch (Exception exception)
-        {
-            ErrorMessage = $"Ошибка сортировки: {exception.Message}";
-        }
-        finally
-        {
-            IsSorting = false;
-            _sortCancellation?.Dispose();
-            _sortCancellation = null;
+                PivotText = step.PivotValue ?? "—";
+                VisualizationStatus = step.Explanation;
+                RefreshTiles(step.PivotIndex ?? 0);
+                break;
+
+            case TextStepKind.Compare:
+                _highlightState = WordTileState.Comparing;
+                _highlightedIndices.Clear();
+                foreach (var index in step.Indices)
+                {
+                    _highlightedIndices.Add(index);
+                }
+
+                VisualizationStatus = step.Explanation;
+                RefreshTiles(step.Indices.Count > 0 ? step.Indices[0] : 0);
+                break;
+
+            case TextStepKind.Swap:
+                _highlightState = WordTileState.Active;
+                if (step.Indices.Count >= 2)
+                {
+                    (_currentWords[step.Indices[0]], _currentWords[step.Indices[1]]) =
+                        (_currentWords[step.Indices[1]], _currentWords[step.Indices[0]]);
+                }
+
+                _highlightedIndices.Clear();
+                foreach (var index in step.Indices)
+                {
+                    _highlightedIndices.Add(index);
+                }
+
+                VisualizationStatus = step.Explanation;
+                RefreshTiles(step.Indices.Count > 0 ? step.Indices[0] : 0);
+                break;
+
+            case TextStepKind.SetValue:
+                _highlightState = WordTileState.Active;
+                if (step.Indices.Count > 0 && step.Values.Count > 0)
+                {
+                    _currentWords[step.Indices[0]] = step.Values[0];
+                    _highlightedIndices.Clear();
+                    _highlightedIndices.Add(step.Indices[0]);
+                }
+
+                VisualizationStatus = step.Explanation;
+                RefreshTiles(step.Indices.Count > 0 ? step.Indices[0] : 0);
+                break;
+
+            case TextStepKind.RadixPass:
+                IsRadixVisualization = true;
+                _bufferWords = new string[_currentWords.Length];
+                _currentBuckets = step.Buckets ?? Array.Empty<TextBucketInfo>();
+                _highlightedIndices.Clear();
+                HasBuckets = _currentBuckets.Count > 0;
+                UpdateBuckets();
+                VisualizationStatus = step.Explanation;
+                RefreshTiles(0);
+                break;
+
+            case TextStepKind.RadixPlace:
+                if (_bufferWords is not null &&
+                    step.OutputIndex is { } outputIndex &&
+                    outputIndex >= 0 &&
+                    outputIndex < _bufferWords.Length &&
+                    step.Values.Count > 0)
+                {
+                    _bufferWords[outputIndex] = step.Values[0];
+                }
+
+                _highlightedIndices.Clear();
+                if (step.Indices.Count > 0)
+                {
+                    _highlightedIndices.Add(step.Indices[0]);
+                }
+
+                UpdateBuckets(step.BucketIndex);
+                VisualizationStatus = step.Explanation;
+                RefreshTiles(step.Indices.Count > 0 ? step.Indices[0] : 0);
+                break;
+
+            case TextStepKind.RadixPassComplete:
+                if (_bufferWords is not null)
+                {
+                    _currentWords = _bufferWords;
+                    _bufferWords = null;
+                }
+
+                _highlightedIndices.Clear();
+                _pivotIndex = null;
+                VisualizationStatus = step.Explanation;
+                RefreshTiles(0);
+                break;
+
+            case TextStepKind.Completed:
+                _currentWords = step.Snapshot?.ToArray() ?? _currentWords;
+                ApplySortedResult(_currentWords, step.ElapsedMilliseconds);
+                _highlightedIndices.Clear();
+                _pivotIndex = null;
+                HasBuckets = false;
+                Buckets.Clear();
+                VisualizationStatus = "Сортировка завершена. Частоты слов обновлены.";
+                RefreshTiles(0, sorted: true);
+                break;
         }
     }
 
-    [RelayCommand]
-    private void CancelSort()
+    private void ResetVisualization()
     {
-        _sortCancellation?.Cancel();
+        _currentWords = _words.ToArray();
+        _bufferWords = null;
+        _currentBuckets = Array.Empty<TextBucketInfo>();
+        _highlightedIndices.Clear();
+        _highlightState = WordTileState.Active;
+        _pivotIndex = null;
+        _rangeStart = null;
+        IsRadixVisualization = false;
+        HasBuckets = false;
+        Buckets.Clear();
+        PivotText = "—";
+        VisualizationStatus = _words.Length == 0
+            ? "В тексте нет слов."
+            : "Выберите алгоритм и нажмите «Запустить».";
+        VisualizationRange = string.Empty;
+        ResetResults();
+        RefreshTiles(0);
+    }
+
+    private void RefreshTiles(int centerIndex, bool sorted = false)
+    {
+        Tiles.Clear();
+        if (_currentWords.Length == 0)
+        {
+            VisualizationRange = string.Empty;
+            return;
+        }
+
+        const int windowSize = 32;
+        var start = Math.Clamp(centerIndex - windowSize / 2, 0, Math.Max(0, _currentWords.Length - windowSize));
+        var end = Math.Min(_currentWords.Length - 1, start + windowSize - 1);
+        VisualizationRange = $"Слова {start + 1}–{end + 1} из {_currentWords.Length}";
+
+        for (var index = start; index <= end; index++)
+        {
+            var state = sorted
+                ? WordTileState.Sorted
+                : _pivotIndex == index
+                    ? WordTileState.Pivot
+                    : _highlightedIndices.Contains(index)
+                        ? _highlightState
+                        : WordTileState.Normal;
+            Tiles.Add(new WordTileViewModel(index, _currentWords[index], state));
+        }
+    }
+
+    private void UpdateBuckets(int? activeBucket = null)
+    {
+        Buckets.Clear();
+        foreach (var bucket in _currentBuckets.Take(48))
+        {
+            Buckets.Add(new BucketItemViewModel(
+                bucket.Label,
+                bucket.Count,
+                activeBucket == bucket.Index));
+        }
+
+        HasBuckets = _currentBuckets.Count > 0;
+    }
+
+    private void ApplySortedResult(string[] sorted, double elapsedMilliseconds)
+    {
+        var report = WordFrequencyAnalyzer.Analyze(sorted);
+        _allFrequencies.Clear();
+        _allFrequencies.AddRange(report.Frequencies.Select(item =>
+            new FrequencyRowViewModel(
+                item.Word,
+                item.Count,
+                report.TotalWords == 0 ? 0 : item.Count * 100.0 / report.TotalWords)));
+        TopWords.Clear();
+        foreach (var item in report.TopWords)
+        {
+            TopWords.Add(new FrequencyRowViewModel(
+                item.Word,
+                item.Count,
+                report.TotalWords == 0 ? 0 : item.Count * 100.0 / report.TotalWords));
+        }
+
+        ApplySearch();
+        HasSorted = true;
+        SortElapsedText = elapsedMilliseconds < 1
+            ? $"{elapsedMilliseconds * 1000:0} мкс"
+            : $"{elapsedMilliseconds:0.000} мс";
+        SortedPreview = sorted.Length == 0
+            ? string.Empty
+            : string.Join("  ", sorted.Take(160)) + (sorted.Length > 160 ? " …" : string.Empty);
+        SortMessage = $"Отсортировано слов: {sorted.Length:N0} · уникальных: {report.UniqueWords:N0}.";
+        WordSummary = $"Слов: {report.TotalWords:N0} · уникальных: {report.UniqueWords:N0}";
+        OnPropertyChanged(nameof(TotalWordsText));
+        OnPropertyChanged(nameof(UniqueWordsText));
+    }
+
+    private void OnPlaybackPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PlaybackViewModel.IsActive) or nameof(PlaybackViewModel.State))
+        {
+            OnPropertyChanged(nameof(IsBusy));
+            OnPropertyChanged(nameof(CanEditText));
+            RunExperimentsCommand.NotifyCanExecuteChanged();
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanRunExperiments))]
@@ -333,7 +588,7 @@ public sealed partial class TextSortViewModel : ObservableObject
         ErrorMessage = null;
         HasExperimentResults = false;
         BenchmarkRows.Clear();
-        _benchmarkPoints.Clear();
+        _benchmarkSeries.Clear();
         BenchmarkRevision++;
         ExperimentProgress = 0;
         ExperimentStatus = "Подготовка…";
@@ -367,8 +622,22 @@ public sealed partial class TextSortViewModel : ObservableObject
                     row.RadixSortMedianMs,
                     row.QuickSortMinMs,
                     row.RadixSortMinMs));
-                _benchmarkPoints.Add(new BenchmarkPoint(row.WordCount, row.QuickSortMedianMs, row.RadixSortMedianMs));
             }
+
+            _benchmarkSeries.Add(new ComplexitySeries(
+                "QuickSort",
+                "O(n log n)",
+                report.Rows
+                    .Select(row => new ComplexityPoint(row.WordCount, row.QuickSortMedianMs))
+                    .ToArray(),
+                0));
+            _benchmarkSeries.Add(new ComplexitySeries(
+                "Radix Sort",
+                "O(n · d)",
+                report.Rows
+                    .Select(row => new ComplexityPoint(row.WordCount, row.RadixSortMedianMs))
+                    .ToArray(),
+                1));
 
             HasExperimentResults = true;
             BenchmarkRevision++;
@@ -400,7 +669,7 @@ public sealed partial class TextSortViewModel : ObservableObject
 
     public void Shutdown()
     {
-        _sortCancellation?.Cancel();
+        Playback.Shutdown();
         _experimentCancellation?.Cancel();
     }
 
@@ -410,15 +679,14 @@ public sealed partial class TextSortViewModel : ObservableObject
         TextPreview = text.Length <= 3500 ? text : text[..3500] + "\n…";
         SourceName = sourceName;
         _words = TextTokenizer.Tokenize(text).ToArray();
-        ResetResults();
+        ResetVisualization();
         WordSummary = $"Слов: {_words.Length:N0}";
         OnPropertyChanged(nameof(HasText));
         OnPropertyChanged(nameof(TotalWordsText));
-        SortCommand.NotifyCanExecuteChanged();
         ErrorMessage = null;
         SortMessage = _words.Length == 0
             ? "В тексте не найдено слов."
-            : "Текст готов. Выберите алгоритм и нажмите «Сортировать».";
+            : "Текст готов. Выберите алгоритм и нажмите «Запустить».";
     }
 
     private void ResetResults()
@@ -468,19 +736,14 @@ public sealed partial class TextSortViewModel : ObservableObject
         return sizes;
     }
 
-    private bool CanSort() => !IsBusy && _words.Length > 0 && SelectedAlgorithm is not null;
-
     private bool CanRunExperiments() => !IsBusy;
 
     private void NotifyBusy()
     {
         OnPropertyChanged(nameof(IsBusy));
         OnPropertyChanged(nameof(CanEditText));
-        SortCommand.NotifyCanExecuteChanged();
         RunExperimentsCommand.NotifyCanExecuteChanged();
     }
-
-    partial void OnIsSortingChanged(bool value) => NotifyBusy();
 
     partial void OnIsExperimentRunningChanged(bool value) => NotifyBusy();
 
@@ -498,13 +761,20 @@ public sealed partial class TextSortViewModel : ObservableObject
     partial void OnSelectedAlgorithmChanged(TextAlgorithmChoice? value)
     {
         OnPropertyChanged(nameof(AlgorithmInfo));
-        SortCommand.NotifyCanExecuteChanged();
-        if (HasSorted)
+        if (Playback.State != DemoPlaybackState.Idle)
         {
-            ResetResults();
-            SortMessage = "Алгоритм изменён. Выполните сортировку заново.";
+            Playback.ResetCommand.Execute(null);
         }
+        else
+        {
+            ResetVisualization();
+        }
+
+        SortMessage = "Алгоритм изменён. Нажмите «Запустить» для новой визуализации.";
     }
+
+    partial void OnVisualizationSpeedChanged(double value) =>
+        Playback.StepDelayMilliseconds = Math.Max(0, 400 - value * 4);
 
     partial void OnHasExperimentResultsChanged(bool value) =>
         OnPropertyChanged(nameof(HasExperimentResults));

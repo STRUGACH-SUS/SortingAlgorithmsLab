@@ -69,6 +69,102 @@
         </StackPanel>
       </Border>
 
+      <controls:PlaybackPanel DataContext="{Binding Playback}" ShowSpeedControl="False" />
+
+      <Border Classes="card" Padding="16">
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="10">
+          <StackPanel Spacing="2">
+            <TextBlock Text="Визуализация сортировки" Classes="h3" />
+            <TextBlock Text="{Binding VisualizationStatus}"
+                       Classes="caption"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+
+          <Grid Grid.Row="1" ColumnDefinitions="Auto,180,Auto,*,Auto" ColumnSpacing="8">
+            <TextBlock Text="Скорость" Classes="caption" VerticalAlignment="Center" />
+            <Slider Grid.Column="1"
+                    Minimum="0"
+                    Maximum="100"
+                    Value="{Binding VisualizationSpeed}"
+                    VerticalAlignment="Center" />
+            <TextBlock Grid.Column="2"
+                       Text="{Binding VisualizationSpeed, StringFormat={}{0:0}%}"
+                       Classes="caption"
+                       MinWidth="36" />
+            <TextBlock Grid.Column="4"
+                       Text="Правее — быстрее"
+                       Classes="caption"
+                       FontSize="10"
+                       VerticalAlignment="Center" />
+          </Grid>
+
+          <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBlock Text="{Binding VisualizationRange}" Classes="caption" />
+            <TextBlock Grid.Column="1"
+                       Text="{Binding PivotText, StringFormat=Опорное слово: {0}}"
+                       Classes="caption"
+                       IsVisible="{Binding !IsRadixVisualization}" />
+          </Grid>
+
+          <ItemsControl Grid.Row="3" ItemsSource="{Binding Tiles}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="wordTile"
+                        Classes.comparing="{Binding IsComparing}"
+                        Classes.active="{Binding IsActive}"
+                        Classes.pivot="{Binding IsPivot}"
+                        Classes.sorted="{Binding IsSorted}"
+                        Width="96"
+                        Margin="0,0,7,7">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding DisplayWord}"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Index, StringFormat=#{0}}"
+                               Classes="caption"
+                               FontSize="9" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <Border Grid.Row="4"
+                  Classes="innerCard"
+                  Padding="10"
+                  IsVisible="{Binding HasBuckets}">
+            <StackPanel Spacing="6">
+              <TextBlock Text="Корзины текущего разряда" Classes="eyebrow" />
+              <ItemsControl ItemsSource="{Binding Buckets}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Classes="bucketChip"
+                            Classes.active="{Binding IsActive}"
+                            Margin="0,0,6,6">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="11" />
+                        <TextBlock Text="{Binding CountText}" Classes="caption" FontSize="10" />
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </Border>
+
       <controls:ResponsiveTwoColumnPanel Breakpoint="2000" ColumnSpacing="12" RowSpacing="12">
         <Border Classes="card" Padding="16">
           <Grid RowDefinitions="Auto,*" RowSpacing="8">
@@ -101,15 +197,9 @@
                 <TextBlock Text="Единое правило: Unicode Form C, нижний регистр, ординарный порядок UTF-16."
                            Classes="caption" />
               </StackPanel>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
-                <Button Content="Сортировать"
-                        Classes="primary small"
-                        Command="{Binding SortCommand}" />
-                <Button Content="Отмена"
-                        Classes="small ghost"
-                        Command="{Binding CancelSortCommand}"
-                        IsVisible="{Binding IsSorting}" />
-              </StackPanel>
+              <Border Grid.Column="1" Classes="pill" VerticalAlignment="Top">
+                <TextBlock Text="Запуск и скорость — в панели визуализации" FontSize="10" />
+              </Border>
             </Grid>
 
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
@@ -204,11 +294,11 @@
         <StackPanel Spacing="10">
           <Grid ColumnDefinitions="*,Auto">
             <StackPanel Spacing="2">
-              <TextBlock Text="Сравнение производительности" Classes="h3" />
+              <TextBlock Text="График временной сложности" Classes="h3" />
               <TextBlock Text="{Binding ExperimentInfo}" Classes="caption" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-              <Button Content="Запустить эксперименты"
+              <Button Content="Построить график"
                       Classes="primary small"
                       Command="{Binding RunExperimentsCommand}" />
               <Button Content="Отмена"
@@ -261,9 +351,11 @@
                     Padding="8"
                     MinHeight="260"
                     IsVisible="{Binding HasExperimentResults}">
-              <charts:PerformanceChartControl Results="{Binding BenchmarkPoints}"
-                                              Revision="{Binding BenchmarkRevision}"
-                                              MinHeight="245" />
+              <charts:ComplexityChartControl Series="{Binding BenchmarkSeries}"
+                                             Revision="{Binding BenchmarkRevision}"
+                                             XAxisTitle="Количество слов"
+                                             YAxisTitle="Время, мс"
+                                             MinHeight="245" />
             </Border>
           </controls:ResponsiveTwoColumnPanel>
 

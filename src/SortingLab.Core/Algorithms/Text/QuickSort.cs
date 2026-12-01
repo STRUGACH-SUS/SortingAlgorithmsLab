@@ -1,4 +1,5 @@
 using SortingLab.Core.Abstractions;
+using SortingLab.Core.Execution;
 using SortingLab.Core.Models;
 
 namespace SortingLab.Core.Algorithms.Text;
@@ -22,17 +23,25 @@ public sealed class QuickSort : ITextSortAlgorithm
         SpaceComplexity: "O(log n) на стек рекурсии",
         Features: "Эффективен на практике, устойчив к дубликатам и неудачным входам.");
 
-    public string[] Sort(IReadOnlyList<string> words, CancellationToken cancellationToken = default)
+    public string[] Sort(
+        IReadOnlyList<string> words,
+        CancellationToken cancellationToken = default,
+        Action<TextSortStep>? stepSink = null)
     {
         ArgumentNullException.ThrowIfNull(words);
         var array = words.ToArray();
+        var context = new TextSortContext(stepSink);
+        context.Initial(array);
+
         if (array.Length <= 1)
         {
+            context.Complete(array, "Массив содержит не более одного слова и уже отсортирован.");
             return array;
         }
 
         var depthLimit = 2 * (int)Math.Ceiling(Math.Log2(array.Length));
-        SortRange(array, 0, array.Length - 1, depthLimit, cancellationToken);
+        SortRange(array, 0, array.Length - 1, depthLimit, 0, context, cancellationToken);
+        context.Complete(array, "QuickSort завершил сортировку слов.");
         return array;
     }
 
@@ -41,26 +50,31 @@ public sealed class QuickSort : ITextSortAlgorithm
         int low,
         int high,
         int depthLimit,
+        int depth,
+        TextSortContext context,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         while (low < high)
         {
+            context.Range(low, high, depth);
             if (high - low + 1 <= InsertionThreshold)
             {
-                InsertionSort(array, low, high, cancellationToken);
+                InsertionSort(array, low, high, context, cancellationToken);
                 return;
             }
 
             if (depthLimit == 0)
             {
-                HeapSort(array, low, high, cancellationToken);
+                HeapSort(array, low, high, context, cancellationToken);
                 return;
             }
 
             depthLimit--;
-            var pivot = MedianOfThree(array, low, high);
+            var pivotInfo = MedianOfThree(array, low, high, context);
+            var pivot = pivotInfo.Value;
+            context.Pivot(pivotInfo.Index, pivot);
             var less = low;
             var current = low;
             var greater = high;
@@ -68,16 +82,17 @@ public sealed class QuickSort : ITextSortAlgorithm
             while (current <= greater)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                context.Compare(current, pivotInfo.Index, array[current], pivot);
                 var comparison = Comparer.Compare(array[current], pivot);
                 if (comparison < 0)
                 {
-                    Swap(array, less, current);
+                    Swap(array, less, current, context);
                     less++;
                     current++;
                 }
                 else if (comparison > 0)
                 {
-                    Swap(array, current, greater);
+                    Swap(array, current, greater, context);
                     greater--;
                 }
                 else
@@ -89,42 +104,47 @@ public sealed class QuickSort : ITextSortAlgorithm
             // Рекурсия в меньшую часть, хвостовая обработка большей.
             if (less - low < high - greater)
             {
-                SortRange(array, low, less - 1, depthLimit, cancellationToken);
+                SortRange(array, low, less - 1, depthLimit, depth + 1, context, cancellationToken);
                 low = greater + 1;
             }
             else
             {
-                SortRange(array, greater + 1, high, depthLimit, cancellationToken);
+                SortRange(array, greater + 1, high, depthLimit, depth + 1, context, cancellationToken);
                 high = less - 1;
             }
         }
     }
 
-    private static string MedianOfThree(string[] array, int low, int high)
+    private static (int Index, string Value) MedianOfThree(
+        string[] array,
+        int low,
+        int high,
+        TextSortContext context)
     {
         var middle = low + (high - low) / 2;
         if (Comparer.Compare(array[low], array[middle]) > 0)
         {
-            Swap(array, low, middle);
+            Swap(array, low, middle, context);
         }
 
         if (Comparer.Compare(array[low], array[high]) > 0)
         {
-            Swap(array, low, high);
+            Swap(array, low, high, context);
         }
 
         if (Comparer.Compare(array[middle], array[high]) > 0)
         {
-            Swap(array, middle, high);
+            Swap(array, middle, high, context);
         }
 
-        return array[middle];
+        return (middle, array[middle]);
     }
 
     private static void InsertionSort(
         string[] array,
         int low,
         int high,
+        TextSortContext context,
         CancellationToken cancellationToken)
     {
         for (var i = low + 1; i <= high; i++)
@@ -132,13 +152,21 @@ public sealed class QuickSort : ITextSortAlgorithm
             cancellationToken.ThrowIfCancellationRequested();
             var value = array[i];
             var j = i - 1;
-            while (j >= low && Comparer.Compare(array[j], value) > 0)
+            while (j >= low)
             {
+                context.Compare(j, i, array[j], value);
+                if (Comparer.Compare(array[j], value) <= 0)
+                {
+                    break;
+                }
+
                 array[j + 1] = array[j];
+                context.SetValue(j + 1, array[j], $"Сдвигаем слово «{array[j]}» вправо.");
                 j--;
             }
 
             array[j + 1] = value;
+            context.SetValue(j + 1, value, $"Вставляем слово «{value}» на позицию {j + 1}.");
         }
     }
 
@@ -146,19 +174,20 @@ public sealed class QuickSort : ITextSortAlgorithm
         string[] array,
         int low,
         int high,
+        TextSortContext context,
         CancellationToken cancellationToken)
     {
         var length = high - low + 1;
         for (var i = length / 2 - 1; i >= 0; i--)
         {
-            SiftDown(array, low, i, length, cancellationToken);
+            SiftDown(array, low, i, length, context, cancellationToken);
         }
 
         for (var end = length - 1; end > 0; end--)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Swap(array, low, low + end);
-            SiftDown(array, low, 0, end, cancellationToken);
+            Swap(array, low, low + end, context);
+            SiftDown(array, low, 0, end, context, cancellationToken);
         }
     }
 
@@ -167,6 +196,7 @@ public sealed class QuickSort : ITextSortAlgorithm
         int offset,
         int index,
         int length,
+        TextSortContext context,
         CancellationToken cancellationToken)
     {
         while (true)
@@ -189,18 +219,21 @@ public sealed class QuickSort : ITextSortAlgorithm
                 return;
             }
 
-            Swap(array, offset + index, offset + child);
+            Swap(array, offset + index, offset + child, context);
             index = child;
         }
     }
 
-    private static void Swap(string[] array, int left, int right)
+    private static void Swap(string[] array, int left, int right, TextSortContext context)
     {
         if (left == right)
         {
             return;
         }
 
+        var leftValue = array[left];
+        var rightValue = array[right];
         (array[left], array[right]) = (array[right], array[left]);
+        context.Swap(left, right, leftValue, rightValue);
     }
 }

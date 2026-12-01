@@ -73,7 +73,7 @@ public sealed class MergeSort : IArraySortAlgorithm
             node.State = MergeRangeState.Sorted;
             await context.MergeLeafAsync(
                 node.Start,
-                Snapshot(array.Length),
+                Snapshot(context, array.Length),
                 $"В диапазоне [{node.Start}–{node.End}] остался один элемент, поэтому он уже считается отсортированным.",
                 cancellationToken);
             return;
@@ -85,7 +85,7 @@ public sealed class MergeSort : IArraySortAlgorithm
             node.Start,
             mid,
             node.End,
-            Snapshot(array.Length),
+            Snapshot(context, array.Length),
             $"Разделяем диапазон [{node.Start}–{node.End}] на две части: [{node.Start}–{mid}] и [{mid + 1}–{node.End}].",
             cancellationToken);
 
@@ -97,7 +97,7 @@ public sealed class MergeSort : IArraySortAlgorithm
             node.Start,
             mid,
             node.End,
-            Snapshot(array.Length),
+            Snapshot(context, array.Length),
             $"Начинаем объединять две отсортированные части: [{node.Start}–{mid}] и [{mid + 1}–{node.End}].",
             cancellationToken);
 
@@ -108,7 +108,7 @@ public sealed class MergeSort : IArraySortAlgorithm
             node.Start,
             mid,
             node.End,
-            Snapshot(array.Length),
+            Snapshot(context, array.Length),
             $"Слияние диапазона [{node.Start}–{node.End}] завершено. Получен отсортированный участок.",
             cancellationToken);
     }
@@ -249,6 +249,9 @@ public sealed class MergeSort : IArraySortAlgorithm
 
         return node;
     }
+
+    private MergeLevelsSnapshot Snapshot(ArraySortContext context, int arrayLength) =>
+        context.IsTracing ? Snapshot(arrayLength) : MergeLevelsSnapshot.Empty;
 
     private MergeLevelsSnapshot Snapshot(int arrayLength) =>
         new(

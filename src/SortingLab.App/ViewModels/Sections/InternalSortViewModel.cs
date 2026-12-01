@@ -8,6 +8,7 @@ using SortingLab.App.ViewModels.Common;
 using SortingLab.App.Visualization;
 using SortingLab.Core.Abstractions;
 using SortingLab.Core.Algorithms.Internal;
+using SortingLab.Core.Benchmarking;
 using SortingLab.Core.Execution;
 using SortingLab.Core.Models;
 
@@ -16,7 +17,9 @@ namespace SortingLab.App.ViewModels.Sections;
 public sealed partial class InternalSortViewModel : ObservableObject
 {
     private readonly Random _random = new();
+    private readonly List<ComplexitySeries> _benchmarkSeries = new();
     private int[] _input = Array.Empty<int>();
+    private CancellationTokenSource? _experimentCancellation;
 
     [ObservableProperty]
     private AlgorithmChoice? _selectedAlgorithm;
@@ -81,6 +84,30 @@ public sealed partial class InternalSortViewModel : ObservableObject
     [ObservableProperty]
     private bool _isInputEnabled = true;
 
+    [ObservableProperty]
+    private string _experimentSizesText = "100, 200, 400, 800, 1600";
+
+    [ObservableProperty]
+    private decimal _experimentRepeats = 3;
+
+    [ObservableProperty]
+    private decimal _experimentSeed = 2024;
+
+    [ObservableProperty]
+    private string _experimentStatus = "Запустите эксперименты, чтобы построить график временной сложности.";
+
+    [ObservableProperty]
+    private double _experimentProgress;
+
+    [ObservableProperty]
+    private bool _isExperimentRunning;
+
+    [ObservableProperty]
+    private bool _hasExperimentResults;
+
+    [ObservableProperty]
+    private int _benchmarkRevision;
+
     public InternalSortViewModel()
     {
         var oddEven = new OddEvenSort();
@@ -121,7 +148,17 @@ public sealed partial class InternalSortViewModel : ObservableObject
 
     public ObservableCollection<ArrayCellViewModel> ResultCells { get; } = new();
 
+    public ObservableCollection<GrowthBenchmarkRowViewModel> BenchmarkRows { get; } = new();
+
+    public IReadOnlyList<ComplexitySeries> BenchmarkSeries => _benchmarkSeries;
+
     public AlgorithmDescriptor? AlgorithmInfo => SelectedAlgorithm?.Descriptor;
+
+    public bool CanEditExperiments => !IsExperimentRunning && !Playback.IsActive;
+
+    public string ExperimentInfo =>
+        "Замеряется время сортировки массивов одинакового размера; генерация не входит во время. " +
+        "Для каждого размера и алгоритма берётся медиана нескольких повторов.";
 
     public bool HasValidationError => !string.IsNullOrWhiteSpace(ValidationMessage);
 
@@ -676,7 +713,131 @@ public sealed partial class InternalSortViewModel : ObservableObject
         if (e.PropertyName is nameof(PlaybackViewModel.IsActive) or nameof(PlaybackViewModel.State))
         {
             IsInputEnabled = !Playback.IsActive;
+            OnPropertyChanged(nameof(CanEditExperiments));
+            RunExperimentsCommand.NotifyCanExecuteChanged();
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRunExperiments))]
+    private async Task RunExperimentsAsync()
+    {
+        var sizes = ParseSizes(ExperimentSizesText);
+        if (sizes.Count == 0)
+        {
+            ExperimentStatus = "Укажите размеры массивов через запятую или пробел.";
+            return;
+        }
+
+        if (sizes.Any(size => size > 5000))
+        {
+            ExperimentStatus = "Максимальный размер массива в эксперименте — 5 000.";
+            return;
+        }
+
+        var repeats = (int)Math.Clamp(ExperimentRepeats, 1, 20);
+        var seed = (int)Math.Clamp(ExperimentSeed, int.MinValue, int.MaxValue);
+        IsExperimentRunning = true;
+        HasExperimentResults = false;
+        BenchmarkRows.Clear();
+        _benchmarkSeries.Clear();
+        BenchmarkRevision++;
+        ExperimentProgress = 0;
+        ExperimentStatus = "Подготовка…";
+        _experimentCancellation = new CancellationTokenSource();
+        var token = _experimentCancellation.Token;
+
+        try
+        {
+            var progress = new Progress<GrowthBenchmarkProgress>(value =>
+            {
+                ExperimentProgress = value.TotalSteps == 0
+                    ? 0
+                    : value.CompletedSteps * 100.0 / value.TotalSteps;
+                ExperimentStatus = $"{value.Stage} · размер {value.Size:N0} · " +
+                                   $"{value.CompletedSteps}/{value.TotalSteps}";
+            });
+
+            var runner = new InternalBenchmarkRunner();
+            var report = await Task.Run(
+                () => runner.RunAsync(
+                    new InternalBenchmarkOptions(sizes, repeats, WarmupRuns: 1, Seed: seed),
+                    progress,
+                    token),
+                token);
+
+            foreach (var row in report.Rows)
+            {
+                BenchmarkRows.Add(new GrowthBenchmarkRowViewModel(row.Size, row.Timings));
+            }
+
+            BuildSeries(report.Rows);
+            HasExperimentResults = true;
+            BenchmarkRevision++;
+            ExperimentProgress = 100;
+            ExperimentStatus = $"Готово. Размеров: {report.Rows.Count}; медиана из {report.Repeats} замеров.";
+        }
+        catch (OperationCanceledException)
+        {
+            ExperimentStatus = "Эксперименты отменены.";
+        }
+        catch (Exception exception)
+        {
+            ExperimentStatus = $"Ошибка экспериментов: {exception.Message}";
+        }
+        finally
+        {
+            IsExperimentRunning = false;
+            _experimentCancellation?.Dispose();
+            _experimentCancellation = null;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelExperiments() => _experimentCancellation?.Cancel();
+
+    public void Shutdown()
+    {
+        Playback.Shutdown();
+        _experimentCancellation?.Cancel();
+    }
+
+    private void BuildSeries(IReadOnlyList<GrowthBenchmarkRow> rows)
+    {
+        _benchmarkSeries.Clear();
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        var algorithmCount = rows[0].Timings.Count;
+        for (var index = 0; index < algorithmCount; index++)
+        {
+            var first = rows[0].Timings[index];
+            var points = rows
+                .Select(row => new ComplexityPoint(row.Size, row.Timings[index].MedianMs))
+                .ToArray();
+            _benchmarkSeries.Add(new ComplexitySeries(first.Name, first.Complexity, points, index));
+        }
+    }
+
+    private static IReadOnlyList<int> ParseSizes(string text)
+    {
+        var separators = new[] { ',', ';', ' ', '\r', '\n', '\t' };
+        return text
+            .Split(separators, StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => int.TryParse(part, out var value) ? value : -1)
+            .Where(value => value > 0)
+            .Distinct()
+            .OrderBy(value => value)
+            .ToArray();
+    }
+
+    private bool CanRunExperiments() => !IsExperimentRunning && !Playback.IsActive;
+
+    partial void OnIsExperimentRunningChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanEditExperiments));
+        RunExperimentsCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnSelectedAlgorithmChanged(AlgorithmChoice? value)

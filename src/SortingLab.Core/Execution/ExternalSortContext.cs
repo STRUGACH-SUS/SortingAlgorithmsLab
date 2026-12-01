@@ -18,6 +18,12 @@ public sealed class ExternalSortContext
 
     public int StepNumber { get; private set; }
 
+    /// <summary>
+    /// Признак того, что шаги действительно нужны. Для пустого приёмника
+    /// алгоритм не строит тяжёлые снимки серий и работает как обычная сортировка.
+    /// </summary>
+    public bool IsTracing => _sink is not NullStepSink<ExternalSortStep>;
+
     public OperationStatistics Statistics => _statistics.Snapshot();
 
     public void CountComparison() => _statistics.Comparisons++;

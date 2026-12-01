@@ -21,5 +21,9 @@ public sealed record MergeRangeSnapshot(int Start, int End, int Depth, MergeRang
 /// </summary>
 public sealed record MergeLevelsSnapshot(int ArrayLength, IReadOnlyList<MergeRangeSnapshot> Ranges)
 {
+    /// <summary>Пустой снимок для замеров, когда визуализация не нужна.</summary>
+    public static MergeLevelsSnapshot Empty { get; } =
+        new(0, Array.Empty<MergeRangeSnapshot>());
+
     public int MaxDepth => Ranges.Count == 0 ? 0 : Ranges.Max(range => range.Depth);
 }

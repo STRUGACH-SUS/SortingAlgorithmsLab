@@ -24,6 +24,8 @@ public sealed class CollectingStepSink<TStep> : IStepSink<TStep>
 /// </summary>
 public sealed class NullStepSink<TStep> : IStepSink<TStep>
 {
+    public static readonly NullStepSink<TStep> Instance = new();
+
     public ValueTask WriteAsync(TStep step, CancellationToken cancellationToken = default) =>
         ValueTask.CompletedTask;
 }

@@ -64,7 +64,9 @@ public sealed class TournamentSort : IArraySortAlgorithm
         }
 
         await context.TreeAsync(
-            CreateSnapshot(tree, source, leafCount, Array.Empty<int>()),
+            context.IsTracing
+                ? CreateSnapshot(tree, source, leafCount, Array.Empty<int>())
+                : TournamentSnapshot.Empty,
             "Дерево построено",
             $"В корне дерева находится элемент с индексом {tree[1]} и значением {source[tree[1]]}. Это минимум всего массива.",
             cancellationToken);
@@ -86,7 +88,9 @@ public sealed class TournamentSort : IArraySortAlgorithm
 
             await context.SelectTournamentAsync(
                 winner,
-                CreateSnapshot(tree, source, leafCount, activePath),
+                context.IsTracing
+                    ? CreateSnapshot(tree, source, leafCount, activePath)
+                    : TournamentSnapshot.Empty,
                 $"Победитель турнира — элемент с индексом {winner} и значением {value}. Это минимальный элемент среди оставшихся.",
                 cancellationToken);
 
@@ -100,7 +104,9 @@ public sealed class TournamentSort : IArraySortAlgorithm
 
             tree[leafNode] = -1;
             await context.TreeAsync(
-                CreateSnapshot(tree, source, leafCount, BuildPath(leafNode, 1)),
+                context.IsTracing
+                    ? CreateSnapshot(tree, source, leafCount, BuildPath(leafNode, 1))
+                    : TournamentSnapshot.Empty,
                 "Лист исключён",
                 $"Элемент с индексом {winner} больше не участвует в турнире: его лист помечен как исключённый.",
                 cancellationToken);
@@ -112,7 +118,7 @@ public sealed class TournamentSort : IArraySortAlgorithm
                     tree,
                     source,
                     node,
-                    BuildPath(node, 1),
+                    context.IsTracing ? BuildPath(node, 1) : Array.Empty<int>(),
                     false,
                     cancellationToken);
             }
@@ -166,7 +172,9 @@ public sealed class TournamentSort : IArraySortAlgorithm
 
         tree[node] = winner;
         await context.TreeAsync(
-            CreateSnapshot(tree, source, tree.Length / 2, activePath),
+            context.IsTracing
+                ? CreateSnapshot(tree, source, tree.Length / 2, activePath)
+                : TournamentSnapshot.Empty,
             isBuilding ? "Построение узла дерева" : "Обновление пути",
             explanation,
             cancellationToken);

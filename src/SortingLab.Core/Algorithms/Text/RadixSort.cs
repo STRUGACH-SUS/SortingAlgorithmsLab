@@ -1,4 +1,5 @@
 using SortingLab.Core.Abstractions;
+using SortingLab.Core.Execution;
 using SortingLab.Core.Models;
 
 namespace SortingLab.Core.Algorithms.Text;
@@ -23,12 +24,19 @@ public sealed class RadixSort : ITextSortAlgorithm
         SpaceComplexity: "O(n + 65536) дополнительной памяти",
         Features: "Поддерживает Unicode и строки переменной длины, не использует сравнение строк на каждом шаге.");
 
-    public string[] Sort(IReadOnlyList<string> words, CancellationToken cancellationToken = default)
+    public string[] Sort(
+        IReadOnlyList<string> words,
+        CancellationToken cancellationToken = default,
+        Action<TextSortStep>? stepSink = null)
     {
         ArgumentNullException.ThrowIfNull(words);
         var source = words.ToArray();
+        var context = new TextSortContext(stepSink);
+        context.Initial(source);
+
         if (source.Length <= 1)
         {
+            context.Complete(source, "Массив содержит не более одного слова и уже отсортирован.");
             return source;
         }
 
@@ -43,16 +51,19 @@ public sealed class RadixSort : ITextSortAlgorithm
 
         if (maxLength == 0)
         {
+            context.Complete(source, "Все слова пусты, сортировать нечего.");
             return source;
         }
 
         var buffer = new string[source.Length];
         var counts = new int[BucketCount];
         var current = source;
+        var pass = 0;
 
         for (var position = maxLength - 1; position >= 0; position--)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            pass++;
             Array.Clear(counts, 0, counts.Length);
 
             foreach (var word in current)
@@ -61,22 +72,41 @@ public sealed class RadixSort : ITextSortAlgorithm
                 counts[bucket]++;
             }
 
+            var buckets = new List<TextBucketInfo>();
+            for (var code = 0; code < 65536; code++)
+            {
+                if (counts[code + 1] > 0)
+                {
+                    buckets.Add(new TextBucketInfo(code, LabelFor(code), counts[code + 1]));
+                }
+            }
+
+            context.RadixPass(pass, position, maxLength, buckets);
+
             for (var bucket = 1; bucket < counts.Length; bucket++)
             {
                 counts[bucket] += counts[bucket - 1];
             }
 
-            foreach (var word in current)
+            for (var sourceIndex = 0; sourceIndex < current.Length; sourceIndex++)
             {
+                var word = current[sourceIndex];
                 var code = CharAt(word, position);
-                buffer[counts[code]++] = word;
+                var outputIndex = counts[code]++;
+                buffer[outputIndex] = word;
+                context.RadixPlace(pass, position, sourceIndex, outputIndex, word, code, LabelFor(code));
             }
 
+            context.RadixPassComplete(pass);
             (current, buffer) = (buffer, current);
         }
 
+        context.Complete(current, "Radix Sort завершил сортировку слов.");
         return current;
     }
+
+    private static string LabelFor(int code) =>
+        code == 0 ? "конец" : ((char)code).ToString();
 
     private static int CharAt(string word, int position) =>
         position < word.Length ? word[position] : 0;

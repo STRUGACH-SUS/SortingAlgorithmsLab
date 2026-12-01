@@ -20,6 +20,19 @@ public static class ChartPalette
     public static readonly IBrush TextPrimary = new SolidColorBrush(Color.Parse("#0F172A"));
     public static readonly IBrush Quick = new SolidColorBrush(Color.Parse("#2563EB"));
     public static readonly IBrush Radix = new SolidColorBrush(Color.Parse("#0F766E"));
+
+    private static readonly IBrush[] SeriesBrushes =
+    {
+        new SolidColorBrush(Color.Parse("#2563EB")),
+        new SolidColorBrush(Color.Parse("#0F766E")),
+        new SolidColorBrush(Color.Parse("#D97706")),
+        new SolidColorBrush(Color.Parse("#7C3AED")),
+        new SolidColorBrush(Color.Parse("#DB2777")),
+        new SolidColorBrush(Color.Parse("#475569"))
+    };
+
+    public static IBrush ForSeries(int index) =>
+        SeriesBrushes[Math.Abs(index) % SeriesBrushes.Length];
     public static readonly IBrush AccentSoft = new SolidColorBrush(Color.Parse("#EFF6FF"));
     public static readonly IBrush Range = new SolidColorBrush(Color.Parse("#BFDBFE"));
     public static readonly IBrush LeftRange = new SolidColorBrush(Color.Parse("#7DD3FC"));

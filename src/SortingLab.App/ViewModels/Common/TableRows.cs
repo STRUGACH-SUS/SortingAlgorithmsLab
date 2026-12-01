@@ -1,3 +1,5 @@
+using SortingLab.Core.Benchmarking;
+
 namespace SortingLab.App.ViewModels.Common;
 
 public sealed record FrequencyRowViewModel(string Word, int Count, double Percent)
@@ -26,4 +28,28 @@ public sealed record BenchmarkRowViewModel(
     public string RatioText => QuickSortMs <= 0.000001 || RadixSortMs <= 0.000001
         ? "—"
         : $"×{QuickSortMs / RadixSortMs:0.00}";
+}
+
+/// <summary>
+/// Строка таблицы экспериментов по росту размера входа.
+/// Колонки фиксированы порядком алгоритмов в соответствующем задании.
+/// </summary>
+public sealed record GrowthBenchmarkRowViewModel(int Size, IReadOnlyList<AlgorithmTiming> Timings)
+{
+    public string SizeText => Size.ToString("N0");
+
+    public string FirstText => Format(0);
+
+    public string SecondText => Format(1);
+
+    public string ThirdText => Format(2);
+
+    public string FourthText => Format(3);
+
+    public static string FormatMs(double milliseconds) => milliseconds < 1
+        ? $"{milliseconds * 1000:0} мкс"
+        : $"{milliseconds:0.000} мс";
+
+    private string Format(int index) =>
+        Timings.Count > index ? FormatMs(Timings[index].MedianMs) : "—";
 }

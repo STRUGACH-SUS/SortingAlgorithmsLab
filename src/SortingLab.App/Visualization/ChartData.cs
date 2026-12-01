@@ -14,5 +14,3 @@ public enum BarState
 }
 
 public readonly record struct BarDatum(int Value, BarState State, int Index = -1);
-
-public readonly record struct BenchmarkPoint(int WordCount, double QuickSortMs, double RadixMs);

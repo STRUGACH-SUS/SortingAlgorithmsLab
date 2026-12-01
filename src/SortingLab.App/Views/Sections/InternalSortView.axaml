@@ -5,7 +5,7 @@
              x:Class="SortingLab.App.Views.Sections.InternalSortView"
              MaxWidth="1100" ClipToBounds="True">
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-  <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="12">
+  <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="12">
     <Border Classes="card" Padding="16">
       <StackPanel Spacing="10">
         <Grid ColumnDefinitions="*,Auto">
@@ -254,7 +254,90 @@
       </ScrollViewer>
     </controls:ResponsiveTwoColumnPanel>
 
-    <controls:JournalPanel Grid.Row="3"
+    <Border Grid.Row="3" Classes="card" Padding="16">
+      <StackPanel Spacing="10">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="2">
+            <TextBlock Text="График временной сложности" Classes="h3" />
+            <TextBlock Text="{Binding ExperimentInfo}" Classes="caption" TextWrapping="Wrap" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <Button Content="Построить график"
+                    Classes="primary small"
+                    Command="{Binding RunExperimentsCommand}" />
+            <Button Content="Отмена"
+                    Classes="small ghost"
+                    Command="{Binding CancelExperimentsCommand}"
+                    IsVisible="{Binding IsExperimentRunning}" />
+          </StackPanel>
+        </Grid>
+
+        <Grid ColumnDefinitions="360,110,110,Auto,*,Auto" ColumnSpacing="10">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Размеры массивов" Classes="fieldLabel" />
+            <TextBox Text="{Binding ExperimentSizesText}"
+                     Watermark="100, 200, 400, 800, 1600"
+                     IsEnabled="{Binding CanEditExperiments}" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="4">
+            <TextBlock Text="Повторов" Classes="fieldLabel" />
+            <NumericUpDown Minimum="1" Maximum="20" Increment="1" FormatString="0"
+                           Value="{Binding ExperimentRepeats}"
+                           IsEnabled="{Binding CanEditExperiments}" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" Spacing="4">
+            <TextBlock Text="Зерно" Classes="fieldLabel" />
+            <NumericUpDown Minimum="-2147483648" Maximum="2147483647" Increment="1" FormatString="0"
+                           Value="{Binding ExperimentSeed}"
+                           IsEnabled="{Binding CanEditExperiments}" />
+          </StackPanel>
+          <StackPanel Grid.Column="4" Spacing="4" VerticalAlignment="Bottom">
+            <ProgressBar Value="{Binding ExperimentProgress}"
+                         Maximum="100"
+                         IsVisible="{Binding IsExperimentRunning}" />
+            <TextBlock Text="{Binding ExperimentStatus}" Classes="caption" TextWrapping="Wrap" />
+          </StackPanel>
+        </Grid>
+
+        <controls:ResponsiveTwoColumnPanel Breakpoint="2000" ColumnSpacing="12" RowSpacing="12">
+          <Border Classes="innerCard" Padding="8" IsVisible="{Binding HasExperimentResults}">
+            <DataGrid ItemsSource="{Binding BenchmarkRows}" MaxHeight="300" CanUserSortColumns="True">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Размер" Binding="{Binding SizeText}" Width="90" />
+                <DataGridTextColumn Header="Odd-Even" Binding="{Binding FirstText}" Width="*" />
+                <DataGridTextColumn Header="Tournament" Binding="{Binding SecondText}" Width="*" />
+                <DataGridTextColumn Header="Gnome" Binding="{Binding ThirdText}" Width="*" />
+                <DataGridTextColumn Header="Merge" Binding="{Binding FourthText}" Width="*" />
+              </DataGrid.Columns>
+            </DataGrid>
+          </Border>
+
+          <Border Classes="innerCard"
+                  Padding="8"
+                  MinHeight="270"
+                  IsVisible="{Binding HasExperimentResults}">
+            <charts:ComplexityChartControl Series="{Binding BenchmarkSeries}"
+                                           Revision="{Binding BenchmarkRevision}"
+                                           XAxisTitle="Размер массива, n"
+                                           YAxisTitle="Время, мс"
+                                           MinHeight="255" />
+          </Border>
+        </controls:ResponsiveTwoColumnPanel>
+
+        <Border Classes="innerCard" Padding="18" IsVisible="{Binding !HasExperimentResults}">
+          <StackPanel Spacing="4" HorizontalAlignment="Center">
+            <TextBlock Text="График появится после экспериментов"
+                       FontWeight="SemiBold"
+                       HorizontalAlignment="Center" />
+            <TextBlock Text="Задайте размеры и нажмите «Построить график»."
+                       Classes="caption"
+                       HorizontalAlignment="Center" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </Border>
+
+    <controls:JournalPanel Grid.Row="4"
                            Title="Журнал операций"
                            Items="{Binding Playback.Log}" />
   </Grid>
